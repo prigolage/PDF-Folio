@@ -584,6 +584,13 @@ body.no-doc #pages, body.no-doc #pagesView, body.no-doc #thumbs, body.no-doc #in
 .pw .btn { position: absolute; right: 2px; top: 2px; color: var(--faint); }
 .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .protect-on { display: flex; gap: 10px; align-items: flex-start; margin: 14px 16px 0; padding: 10px 12px; border-radius: 10px; background: rgba(31,143,85,.10); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.size-card { display: flex; align-items: center; gap: 10px; margin: 14px 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); }
+.size-card .sz { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.size-card .k { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.size-card b { font-family: var(--f-data); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.size-card .after b { color: var(--accent); }
+.size-card .pct { font-size: 12px; color: var(--muted); }
+.size-card .arrow { color: var(--faint); font-size: 16px; }
 .protect-on svg.i { width: 16px; height: 16px; color: #1F8F55; flex: none; margin-top: 1px; }
 #save.locked::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #3DD68C; box-shadow: 0 0 0 2px var(--accent); margin-left: -2px; }
 .pw { width: 100%; }

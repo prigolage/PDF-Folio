@@ -41,6 +41,7 @@
     <button class="tool" id="tImg" aria-pressed="false" title="Add an image (I)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg><span>Add image</span></button>
     <button class="tool" id="tWm" aria-pressed="false" title="Add a watermark (W)"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 16.5l6-7" stroke-dasharray="2 2"/><path d="M14 3v4h4"/></svg><span>Watermark</span></button>
     <button class="tool" id="tProtect" aria-pressed="false" title="Protect with a password"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><rect x="9.2" y="11" width="5.6" height="4.6" rx=".8"/><path d="M10.4 11V9.6a1.6 1.6 0 013.2 0V11"/></svg><span>Protect</span></button>
+    <button class="tool" id="tCompress" aria-pressed="false" title="Reduce the file size (C)"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 9.5v3.5M10 11.5l2 2 2-2"/><path d="M12 19v-2.5M10 18l2-2 2 2" transform="translate(0 -1)"/></svg><span>Compress</span></button>
     <span class="rail-sep" aria-hidden="true"></span>
     <button class="tool" id="tPages" aria-pressed="false" title="Organize pages: reorder, rotate, insert, delete, split (P)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg><span>Organize</span></button>
     <button class="tool" id="tCompare" aria-pressed="false" title="Compare side by side (R)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16"/></svg><span>Compare</span></button>
@@ -131,10 +132,13 @@
 <script>
 /*__DOCX__*/
 </script>
+<script>
+/*__COMPRESS__*/
+</script>
 <script type="module">
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-const L = window.PDFLib, E = window.PDFEngine, C = window.PDFCrypto;
+const L = window.PDFLib, E = window.PDFEngine, C = window.PDFCrypto, Z = window.PDFCompress;
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const fmt = (n) => (Math.round(n * 10) / 10).toFixed(1);
@@ -251,7 +255,7 @@ async function addSource(bytes, name) {
   try { lib = await L.PDFDocument.load(plain, { updateMetadata: false }); } catch (e) { toast("This file couldn't be read as a PDF."); return null; }
   try { view = await openView(plain); } catch (e) { toast("This PDF couldn't be displayed."); return null; }
   const sid = uid();
-  const src = { sid, name, bytes: plain, lib, view, fc: E.makeFontCache(L, lib), pages: [], items: [], an: [], bl: [], gx: [] };
+  const src = { sid, name, size: bytes.length, bytes: plain, lib, view, fc: E.makeFontCache(L, lib), pages: [], items: [], an: [], bl: [], gx: [] };
   for (let i = 0; i < view.numPages; i++) src.pages.push(await view.getPage(i + 1));
   S.sources[sid] = src;
   return src;
@@ -266,6 +270,7 @@ async function openPdf(bytes, name, isSample) {
   Object.values(S.sources).forEach(s => { if (s !== src) { try { s.view.destroy(); } catch (e) {} } });
   S.sources = { [src.sid]: src };
   Object.assign(S, { primary: src.sid, name, sample: !!isSample, sel: null, undo: [], redo: [], rendered: {}, files: {}, previewIndex: {}, previewSig: {}, lastReport: null });
+  if (S.compress) S.compress.last = null;
   if (S.preview) { try { S.preview.destroy(); } catch (e) {} S.preview = null; }
   S.pick = new Set();
   S.edits = { text: {}, blocks: {}, gfx: {}, images: {}, addText: [], addImages: [], watermark: null };
@@ -1663,9 +1668,9 @@ function inspWatermark(body, title) {
 /* ---------------- password protection (applied when downloading) ---------------- */
 function protectDefaults() { return { on: false, open: false, openPw: '', restrict: true, ownerPw: '', print: true, copy: true, annotate: false }; }
 function updateSaveButton() {
-  const b = $('#save'), on = S.protect && S.protect.on;
+  const b = $('#save'), on = S.protect && S.protect.on, small = S.compress && S.compress.on;
   b.classList.toggle('locked', !!on);
-  b.title = on ? 'Download a password-protected copy (Ctrl+S)' : 'Download the edited PDF (Ctrl+S)';
+  b.title = (on ? 'Download a password-protected' + (small ? ', compressed' : '') + ' copy' : small ? 'Download a compressed copy' : 'Download the edited PDF') + ' (Ctrl+S)';
   const lbl = b.querySelector('.lbl-sm'); if (lbl) lbl.textContent = on ? 'Download locked' : 'Download';
 }
 function inspProtect(body, title) {
@@ -1749,6 +1754,87 @@ async function protectBytes(bytes) {
   } finally { status(''); }
 }
 
+/* ---------------- file size (applied when downloading) ---------------- */
+const CMP_LEVELS = {
+  lossless: { label: 'Same quality', hint: 'Repacks the file without changing how anything looks.' },
+  balanced: { label: 'Balanced', ppi: 150, quality: 0.8, hint: 'Pictures up to 150 ppi. Sharp on screen, fine for email and office printing.' },
+  small: { label: 'Smallest', ppi: 100, quality: 0.65, hint: 'Pictures up to 100 ppi. The smallest file, for reading on screen.' }
+};
+function compressDefaults() { return { on: false, level: 'balanced', ppi: 150, quality: 0.8, last: null }; }
+const fmtBytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes';
+const pctSmaller = (a, b) => a > 0 ? Math.max(0, Math.round((1 - b / a) * 100)) : 0;
+function compressOpts() {
+  const Z0 = S.compress;
+  return { images: Z0.level === 'lossless' ? false : { ppi: Z0.ppi, quality: Z0.quality } };
+}
+function compressKey() { return JSON.stringify([compressOpts(), orderSig(), S.edits]); }
+function originalSize() { const s = S.sources[S.primary]; return s ? (s.size || s.bytes.length) : 0; }
+async function compressBytes(bytes) {
+  return Z.compress({ L, E, onProgress: (m) => status(m + '…') }, bytes, compressOpts());
+}
+function inspCompress(body, title) {
+  title.textContent = 'Compress';
+  const Q = S.compress || (S.compress = compressDefaults());
+  body.append(el('p', 'hint pad', 'Make the downloaded file smaller. Pictures stored at more detail than they are shown are scaled down; text and drawings stay sharp.'));
+  // sizes
+  const card = el('div', 'size-card');
+  const now = el('div', 'sz'); now.append(el('span', 'k', 'Now'), el('b', null, fmtBytes(originalSize())));
+  const after = el('div', 'sz after');
+  const last = Q.last && Q.last.key === compressKey() ? Q.last : null;
+  after.append(el('span', 'k', 'After'), el('b', null, last ? fmtBytes(last.after) : '—'));
+  if (last) after.append(el('span', 'pct', last.after < last.before ? pctSmaller(last.before, last.after) + '% smaller' : 'already compact'));
+  card.append(now, el('span', 'arrow', '→'), after);
+  body.append(card);
+  if (last) {
+    const r = last.report, bits = [];
+    if (r.imagesReduced) bits.push(r.imagesReduced + (r.imagesReduced === 1 ? ' picture' : ' pictures') + ' made smaller');
+    if (r.duplicates) bits.push(r.duplicates + ' repeated ' + (r.duplicates === 1 ? 'item' : 'items') + ' stored once');
+    if (r.streams) bits.push(r.streams + ' uncompressed or loosely packed ' + (r.streams === 1 ? 'part' : 'parts') + ' compressed');
+    if (r.extrasRemoved) bits.push('thumbnails and app data removed');
+    if (bits.length) body.append(el('p', 'hint pad', bits.join(' · ') + '.'));
+  }
+  // level
+  const preset = Object.keys(CMP_LEVELS).find(k => k === Q.level && (k === 'lossless' || (CMP_LEVELS[k].ppi === Q.ppi && CMP_LEVELS[k].quality === Q.quality)));
+  const lv = seg([['lossless', 'Same quality'], ['balanced', 'Balanced'], ['small', 'Smallest']], preset || null, (v) => { Object.assign(Q, { level: v }, v === 'lossless' ? {} : { ppi: CMP_LEVELS[v].ppi, quality: CMP_LEVELS[v].quality }); renderInspector(); }, 'Level');
+  lv.id = 'cmpLevel';
+  body.append(sec('Level', lv, el('p', 'hint', preset ? CMP_LEVELS[preset].hint : 'Pictures up to ' + Q.ppi + ' ppi at ' + Math.round(Q.quality * 100) + '% JPEG quality.')));
+  if (Q.level !== 'lossless') {
+    const res = el('select'); res.id = 'cmpPpi'; res.setAttribute('aria-label', 'Picture resolution');
+    [72, 100, 150, 200, 300].forEach(v => { const o = el('option', null, v + ' ppi'); o.value = v; o.selected = v === Q.ppi; res.append(o); });
+    res.onchange = () => { Q.ppi = +res.value; Q.level = 'custom'; renderInspector(); };
+    const qa = el('input'); qa.type = 'range'; qa.id = 'cmpQuality'; qa.min = 30; qa.max = 95; qa.step = 5; qa.value = Math.round(Q.quality * 100); qa.setAttribute('aria-label', 'Photo quality');
+    const qv = el('span', 'range-v', qa.value + '%');
+    qa.oninput = () => { qv.textContent = qa.value + '%'; };
+    qa.onchange = () => { Q.quality = qa.value / 100; Q.level = 'custom'; renderInspector(); };
+    const qRow = el('label', 'range-row'); qRow.append(el('span', 'sub', 'Photo quality'), qa, qv);
+    const rRow = el('label', 'range-row'); rRow.append(el('span', 'sub', 'Resolution'), res);
+    body.append(sec('Pictures', rRow, qRow, el('p', 'hint', 'Photos are saved as JPEG. Diagrams, charts and screenshots stay lossless. Pictures already at or below this resolution are left as they are.')));
+  }
+  // every download
+  const l = el('label', 'chk'); const c = el('input'); c.type = 'checkbox'; c.id = 'cmpOn'; c.checked = !!Q.on;
+  c.onchange = () => { Q.on = c.checked; updateSaveButton(); toast(Q.on ? 'Download now saves a compressed copy.' : 'Download saves the file at full size again.'); };
+  l.append(c, el('span', null, 'Compress every time I download'));
+  body.append(sec('Downloads', l));
+  const acts = el('div', 'actions');
+  const chk = button('Check size', '', () => checkCompressedSize(chk)); chk.id = 'cmpCheck';
+  const dl = button('Download smaller PDF', 'primary', () => download({ compress: true })); dl.id = 'cmpDownload';
+  acts.append(dl, chk);
+  body.append(acts);
+  body.append(el('p', 'hint pad', 'Works on this device. Fonts, text, links, bookmarks and form fields are kept as they are.'));
+}
+async function checkCompressedSize(btn) {
+  if (btn) btn.disabled = true;
+  const key = compressKey();
+  try {
+    status('Building PDF…');
+    const out = await build(S.order, true);
+    const r = await compressBytes(out.bytes);
+    S.compress.last = { key, before: originalSize(), after: r.bytes.length, report: r.report };
+  } catch (err) { console.error(err); toast('Could not compress the PDF: ' + (err.message || err)); }
+  finally { status(''); if (btn) btn.disabled = false; }
+  if (S.sel && S.sel.kind === 'panel' && S.sel.name === 'compress') renderInspector();
+}
+
 /* ---------------- images ---------------- */
 let imgCb = null;
 function pickImage(cb) { imgCb = cb; $('#imgIn').value = ''; $('#imgIn').click(); }
@@ -1792,7 +1878,7 @@ function styleControls(st, onChange, opts = {}) {
 function renderInspector() {
   renderInspectorInner();
   const pn = S.sel && S.sel.kind === 'panel' ? S.sel.name : null;
-  $('#tWm').setAttribute('aria-pressed', String(pn === 'watermark')); $('#tProtect').setAttribute('aria-pressed', String(pn === 'protect'));
+  $('#tWm').setAttribute('aria-pressed', String(pn === 'watermark')); $('#tProtect').setAttribute('aria-pressed', String(pn === 'protect')); $('#tCompress').setAttribute('aria-pressed', String(pn === 'compress'));
   if (pn) { ['#tView', '#tEdit', '#tText', '#tImg'].forEach(id => $(id).setAttribute('aria-pressed', 'false')); }
   const t = $('#inspTitle'), m = /^(.*) · page (\d+)$/.exec(t.textContent);
   if (m) { t.textContent = m[1]; t.append(el('span', 'sub', 'Page ' + m[2])); }
@@ -1805,6 +1891,7 @@ function renderInspectorInner() {
   if (S.view === 'pages') return inspPages(body, title);
   if (s && s.kind === 'panel' && s.name === 'watermark') return inspWatermark(body, title);
   if (s && s.kind === 'panel' && s.name === 'protect') return inspProtect(body, title);
+  if (s && s.kind === 'panel' && s.name === 'compress') return inspCompress(body, title);
   if (s && s.kind === 'block') return inspBlock(body, title, s);
   if (s && s.kind === 'group') return inspGroup(body, title, s);
   if (s && (s.kind === 'gfx' || s.kind === 'gfxgroup')) return inspGfx(body, title, s);
@@ -2327,18 +2414,30 @@ async function saveFile(name, blob) {
   if (!window.claude) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); return; }
   toast("Saving isn't available in this view. Open the editor in claude.ai to download.");
 }
-async function download() {
+async function download(opts = {}) {
   if (!S.primary) return;
   closeInline(true);
   const locked = S.protect && S.protect.on;
-  if (!hasChanges() && !locked) { toast('No changes to save yet.'); return; }
+  const small = !!(opts.compress || (S.compress && S.compress.on));
+  if (!hasChanges() && !locked && !small) { toast('No changes to save yet.'); return; }
   status('Building PDF…');
-  let out, bytes;
-  try { out = await build(S.order, true); bytes = await protectBytes(out.bytes); } catch (err) { console.error(err); status(''); toast('Could not build the PDF: ' + (err.message || err)); return; }
+  let out, bytes, cr = null;
+  try {
+    out = await build(S.order, true); bytes = out.bytes;
+    if (small) {
+      const key = compressKey();
+      cr = await compressBytes(bytes); bytes = cr.bytes;
+      S.compress.last = { key, before: originalSize(), after: bytes.length, report: cr.report };
+    }
+    bytes = await protectBytes(bytes);
+  } catch (err) { console.error(err); status(''); toast('Could not build the PDF: ' + (err.message || err)); return; }
   status('');
   if (out.report.missingChars && out.report.missingChars.length) toast('Some characters weren\'t in the bundled fonts: ' + out.report.missingChars.join(' '), 5000);
-  await saveFile(baseName() + (hasChanges() ? '-edited' : '') + (locked ? '-protected' : '') + '.pdf', new Blob([bytes], { type: 'application/pdf' }));
-  if (locked) toast(S.protect.open ? 'Saved a locked copy. It needs the open password.' : 'Saved a locked copy. Editing needs the permissions password.');
+  await saveFile(baseName() + (hasChanges() ? '-edited' : '') + (small ? '-compressed' : '') + (locked ? '-protected' : '') + '.pdf', new Blob([bytes], { type: 'application/pdf' }));
+  const sizeMsg = small ? (bytes.length < originalSize() ? fmtBytes(originalSize()) + ' → ' + fmtBytes(bytes.length) + ' (' + pctSmaller(originalSize(), bytes.length) + '% smaller).' : 'This file was already compact (' + fmtBytes(bytes.length) + ').') : '';
+  if (locked) toast((S.protect.open ? 'Saved a locked copy. It needs the open password.' : 'Saved a locked copy. Editing needs the permissions password.') + (sizeMsg ? ' ' + sizeMsg : ''), sizeMsg ? 5000 : undefined);
+  else if (small) toast('Saved a smaller copy: ' + sizeMsg, 5000);
+  if (S.sel && S.sel.kind === 'panel' && S.sel.name === 'compress') renderInspector();
 }
 
 /* ---------------- export to Word ---------------- */
@@ -2398,6 +2497,7 @@ async function exportWord() {
 /* ---------------- wiring ---------------- */
 $('#tWm').onclick = () => openPanel('watermark');
 $('#tProtect').onclick = () => openPanel('protect');
+$('#tCompress').onclick = () => openPanel('compress');
 $('#tView').dataset.mode = 'view'; $('#tView').onclick = () => { setView('edit'); setMode('view'); };
 $('#tEdit').dataset.mode = 'edit'; $('#tText').dataset.mode = 'addtext'; $('#tImg').dataset.mode = 'addimage';
 $('#tEdit').onclick = () => { setView('edit'); setMode('edit'); };
@@ -2468,6 +2568,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === '\\') { const show = !paneShown('rail') || !paneShown('insp') ? true : false; setPane('rail', show, true); setPane('insp', show); return; }
   if (ev.key === 'v') { setView('edit'); setMode('view'); }
   if (ev.key === 'w') { openPanel('watermark'); return; }
+  if (ev.key === 'c') { openPanel('compress'); return; }
   if (ev.key === 'e') { setView('edit'); setMode('edit'); } if (ev.key === 't') setMode('addtext'); if (ev.key === 'i') setMode('addimage'); if (ev.key === 'p') setView(S.view === 'pages' ? 'edit' : 'pages');
 });
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (!S.primary) return; if (S.zoomMode) { setZoom(zoomFor(S.zoomMode), true); return; } if (!S.userZoomed) { const z = S.zoom; fitZoom(); if (z !== S.zoom) buildPages(); } }, 250); });
@@ -2939,7 +3040,7 @@ function updateChrome() {
   const has = !!S.primary;
   document.body.classList.toggle('no-doc', !has);
   $('#start').hidden = has;
-  ['#save', '#word', '#closeDoc', '#tView', '#tEdit', '#tText', '#tImg', '#tWm', '#tProtect', '#tPages', '#tCompare', '#tThumbs', '#pgPrev', '#pgNext', '#pgNum', '#zIn', '#zOut', '#zSel'].forEach(id => { const n = $(id); if (n) n.disabled = !has; });
+  ['#save', '#word', '#closeDoc', '#tView', '#tEdit', '#tText', '#tImg', '#tWm', '#tProtect', '#tCompress', '#tPages', '#tCompare', '#tThumbs', '#pgPrev', '#pgNext', '#pgNum', '#zIn', '#zOut', '#zSel'].forEach(id => { const n = $(id); if (n) n.disabled = !has; });
   if (has && S.view === 'pages') { $('#zIn').disabled = $('#zOut').disabled = $('#zSel').disabled = true; }
   if (has) updatePageNav(); else { $('#pgNum').value = ''; $('#pgCount').textContent = ''; }
 }
@@ -2957,7 +3058,7 @@ async function closePdf() {
   if (S.preview) { try { S.preview.destroy(); } catch (e) {} }
   Object.assign(S, { sources: {}, primary: null, name: '', order: [], sel: null, undo: [], redo: [], rendered: {}, files: {}, preview: null, previewIndex: {}, previewSig: {}, lastReport: null, pick: new Set(), initialOrder: '', userZoomed: false, zoomMode: null });
   S.edits = { text: {}, blocks: {}, gfx: {}, images: {}, addText: [], addImages: [], watermark: null };
-  S.protect = protectDefaults(); S.pdraft = null; updateSaveButton();
+  S.protect = protectDefaults(); S.pdraft = null; S.compress = compressDefaults(); updateSaveButton();
   CMP.leftCache = {};
   $('#docName').textContent = ''; $('#fileIn').value = '';
   await buildPages();
@@ -2990,7 +3091,7 @@ $('#localInfo').onclick = showLocalInfo;
 $('#startOpen').onclick = () => { $('#fileIn').value = ''; $('#fileIn').click(); };
 if (/Mac|iP/.test(navigator.platform || navigator.userAgent)) $('#startMod').textContent = '⌘';
 
-S.protect = protectDefaults(); updateSaveButton();
+S.protect = protectDefaults(); S.compress = compressDefaults(); updateSaveButton();
 renderInspector();
 updateChrome();
 ensurePdfjs().catch((err) => { console.error(err); status(''); toast('The viewer could not load. Check your connection and reload.'); });

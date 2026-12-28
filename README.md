@@ -9,6 +9,7 @@ A PDF editor that runs entirely in the browser. Open a PDF, review it, edit it, 
 - **Add** text boxes and images.
 - **Watermark** – stamp text (CONFIDENTIAL, DRAFT, your own) across all or some pages: once in the centre or repeated, any angle, colour and opacity, over or behind the content.
 - **Protect** – lock the downloaded copy with 256-bit AES encryption (PDF security revision 6, which Adobe Acrobat and Reader X and later support): a password to open it, and/or a permissions password that blocks editing, with printing, copying and comments allowed or not.
+- **Compress** – make the downloaded file smaller. Pictures stored at more detail than they are shown are scaled down (Balanced: 150 ppi, Smallest: 100 ppi, or your own resolution and photo quality); photos are saved as JPEG while charts and screenshots stay lossless. Every level also repacks the file: uncompressed data is compressed, repeated pictures and fonts (common after combining PDFs) are stored once, and page thumbnails are dropped. "Same quality" does only the repacking. Text, fonts, links, bookmarks and forms are not changed.
 - **Organize** pages – reorder, rotate, delete, duplicate, insert blank pages or other PDFs, extract and split.
 - **Compare** – side-by-side review against the original or another revision, with differences highlighted.
 - **Split view** – drag down from the top of the page area to look at two places in the document at once.
@@ -43,6 +44,7 @@ The page is built from the files in `src/`:
 | `src/engine.js` | PDF reading and rewriting (text, images, lines, tables, pages) |
 | `src/docx.js` | PDF to Word conversion |
 | `src/crypto.js` | Opening password-protected PDFs and encrypting downloads |
+| `src/compress.js` | Reducing the file size: picture downsampling and file repacking |
 | `src/unifont.js` | Embedding fonts for Korean and other scripts |
 
 After editing, rebuild `index.html` and commit both:

@@ -21,7 +21,7 @@ head = '''<!doctype html>
 '''
 style = open('src/style.css').read()
 body = open('src/app_body.html').read()
-for k, f in {'/*__ENGINE__*/': 'engine.js', '/*__DOCX__*/': 'docx.js', '/*__CRYPTO__*/': 'crypto.js', '/*__UNIFONT__*/': 'unifont.js'}.items():
+for k, f in {'/*__ENGINE__*/': 'engine.js', '/*__DOCX__*/': 'docx.js', '/*__CRYPTO__*/': 'crypto.js', '/*__UNIFONT__*/': 'unifont.js', '/*__COMPRESS__*/': 'compress.js'}.items():
     src = open('src/' + f).read()
     assert '</script' not in src.lower(), f
     body = body.replace(k, src)
