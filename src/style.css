@@ -1,5 +1,6 @@
 <style>
 /* Layout: a working desk — sticky tool bar, scrolling stack of white pages, inspector rail (bottom sheet on phones). */
+@font-face { font-family: "Folio Chorus"; src: url("fonts/sig-chorus.otf") format("opentype"); font-display: swap; }
 @font-face { font-family: "Instrument Sans Folio"; src: url("fonts/InstrumentSans-Regular.ttf") format("truetype"); font-weight: 400 549; font-style: normal; font-display: swap; }
 @font-face { font-family: "Instrument Sans Folio"; src: url("fonts/InstrumentSans-Bold.ttf") format("truetype"); font-weight: 550 800; font-style: normal; font-display: swap; }
 @font-face { font-family: "Instrument Sans Folio"; src: url("fonts/InstrumentSans-Italic.ttf") format("truetype"); font-weight: 400 800; font-style: italic; font-display: swap; }
@@ -75,11 +76,12 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .page .num { position: absolute; left: 0; top: -18px; font-family: var(--f-data); font-size: 11px; color: var(--muted); }
 .page .busy { position: absolute; inset: 0; display: grid; place-items: center; color: #8A989E; font-family: var(--f-data); font-size: 12px; }
 .ov { position: absolute; inset: 0; }
-.mode-addtext .ov, .mode-addimage .ov { cursor: crosshair; }
+.mode-addtext .ov, .mode-addimage .ov, .mode-place .ov { cursor: crosshair; }
 .hit { position: absolute; border-radius: 2px; cursor: text; }
 .mode-edit .hit:hover { outline: 1px solid var(--sel); }
 .hit.changed { box-shadow: inset 0 -2px 0 var(--mark); background: var(--mark-soft); }
 .hit.hidden-by-edit { pointer-events: none; }
+.mode-place .hit, .mode-place .imgbox, .mode-place .added, .mode-place .gfx .strip,
 .mode-addtext .hit, .mode-addimage .hit, .mode-addtext .imgbox, .mode-addimage .imgbox, .mode-addtext .added, .mode-addimage .added { pointer-events: none; }
 .imgbox { position: absolute; cursor: pointer; }
 .mode-edit .imgbox { outline: 1px solid var(--box); }
@@ -584,6 +586,28 @@ body.no-doc #pages, body.no-doc #pagesView, body.no-doc #thumbs, body.no-doc #in
 .pw .btn { position: absolute; right: 2px; top: 2px; color: var(--faint); }
 .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .protect-on { display: flex; gap: 10px; align-items: flex-start; margin: 14px 16px 0; padding: 10px 12px; border-radius: 10px; background: rgba(31,143,85,.10); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.sig-slot { display: flex; flex-direction: column; gap: 6px; }
+.sig-tile { display: grid; place-items: center; height: 86px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: copy; transition: border-color .12s, box-shadow .12s; }
+.sig-tile:hover, .sig-tile:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); outline: none; }
+.sig-tile img { max-width: 100%; max-height: 64px; object-fit: contain; }
+.sig-tools { display: flex; gap: 4px; justify-content: flex-end; }
+.sign-chips .chip { min-width: 44px; }
+.sig-modal { width: min(560px, 100%); }
+.sig-pane { display: flex; flex-direction: column; gap: 12px; min-height: 210px; }
+.sig-styles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sig-style { height: 72px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 30px; line-height: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.sig-style[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.sig-pad { width: 100%; height: 180px; border: 1px dashed var(--line); border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+.sig-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sig-preview { display: grid; place-items: center; min-height: 110px; border: 1px dashed var(--line); border-radius: 10px; background: #fff; padding: 10px; }
+.sig-preview img { max-width: 100%; max-height: 120px; }
+.sig-inks { display: flex; gap: 8px; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--panel); background: var(--sw); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.swatch[aria-checked=true] { box-shadow: 0 0 0 2px var(--accent); }
+.modal input[type=text] { background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; font-size: 15px; }
+#placeGhost { position: fixed; z-index: 40; pointer-events: none; opacity: .75; }
+#placeGhost img { display: block; width: 100%; }
+#placeGhost.txt { font: 400 11px Helvetica, Arial, sans-serif; color: #000; white-space: nowrap; }
 .size-card { display: flex; align-items: center; gap: 10px; margin: 14px 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); }
 .size-card .sz { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .size-card .k { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
