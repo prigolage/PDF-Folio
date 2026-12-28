@@ -633,7 +633,7 @@ function pageEditsFor(eid) {
   Object.values(S.edits.text).forEach(t => { if (t.eid === eid) pe.text.push({ box: t.box, originalText: t.originalText, newText: t.newText, style: t.style || undefined, whole: t.whole }); });
   Object.values(S.edits.images).forEach(t => { if (t.eid === eid) pe.images.push({ id: t.id, action: t.action, rect: t.rect, file: t.fileId ? filePayload(t.fileId) : null, stretch: t.stretch }); });
   S.edits.addText.forEach(t => { if (t.eid === eid) pe.addText.push(t); });
-  S.edits.addImages.forEach(t => { if (t.eid === eid) pe.addImages.push({ rect: t.rect, file: filePayload(t.fileId) }); });
+  S.edits.addImages.forEach(t => { if (t.eid === eid) pe.addImages.push({ rect: t.rect, rot: t.rot || 0, file: filePayload(t.fileId) }); });
   return pe.text.length || pe.blocks.length || pe.graphics.length || pe.images.length || pe.addText.length || pe.addImages.length ? pe : null;
 }
 function editCount() {
@@ -797,7 +797,8 @@ function onPagePointer(e, ev) {
     const [x, y] = pdfPoint(e, ev);
     pickImage((fileId) => {
       const f = S.files[fileId]; const w = Math.min(160, f.w), h = w * f.h / f.w;
-      const t = { id: uid(), eid: e.id, fileId, rect: { x, y: y - h, w, h } };
+      const rotate = ((basePage(e).rotate + (e.rot || 0)) % 360 + 360) % 360, side = rotate === 90 || rotate === 270;
+      const t = { id: uid(), eid: e.id, fileId, rot: rotate, rect: { x, y: y - (side ? w : h), w: side ? h : w, h: side ? w : h } };
       commit(ed => ed.addImages.push(t));
       setMode('edit'); select({ kind: 'addImage', key: t.id, eid: e.id });
     });
@@ -1976,7 +1977,7 @@ function inspSign(body, title) {
     if (rec) {
       const b = el('button', 'sig-tile'); b.type = 'button'; b.id = kind === 'sig' ? 'sigPlace' : 'iniPlace'; b.title = 'Click, then click on the page';
       const im = el('img'); im.src = rec.data; im.alt = label; b.append(im);
-      b.onclick = () => startPlacing({ kind: 'image', rec, width: kind === 'sig' ? 150 : 54, label });
+      b.onclick = () => startPlacing({ kind: 'image', rec, width: kind === 'sig' ? 150 : 54, label: kind === 'sig' ? 'your signature' : 'your initials' });
       const tools = el('div', 'sig-tools');
       const ch = button('Change', 'flat sm', () => createSignature(kind));
       const rm = button('Remove', 'flat sm', () => { S.signs[kind] = null; const st = signStore(); delete st[kind]; signSave(st); renderInspector(); toast(label + ' removed from this browser.'); });
@@ -2020,19 +2021,21 @@ function placeGhost(ev) {
     g.style.width = w + 'px'; g.style.left = (ev.clientX - w / 2) + 'px'; g.style.top = (ev.clientY - h / 2) + 'px';
   } else { g.style.fontSize = (11 * S.zoom) + 'px'; g.style.left = ev.clientX + 'px'; g.style.top = (ev.clientY - 11 * S.zoom) + 'px'; }
 }
-function endPlacing() { S.placing = null; const g = $('#placeGhost'); if (g) g.remove(); }
+function endPlacing() { S.placing = null; const g = $('#placeGhost'); if (g) g.remove(); const t = $('#toast'); if (t && /^Click on the page to place/.test(t.textContent)) t.hidden = true; }
 document.addEventListener('pointermove', (ev) => { if (S.mode === 'place') placeGhost(ev); }, { passive: true });
 function placeAt(e, ev) {
   const p = S.placing; if (!p) return;
   const [x, y] = pdfPoint(e, ev);
   endPlacing();
+  const rotate = ((basePage(e).rotate + (e.rot || 0)) % 360 + 360) % 360;
   if (p.kind === 'image') {
-    const fileId = signFile(p.rec), w = p.width, h = w * p.rec.h / p.rec.w;
-    const t = { id: uid(), eid: e.id, fileId, rect: { x: x - w / 2, y: y - h / 2, w, h } };
+    // on a turned page the picture is turned with it, so it reads upright on screen
+    const fileId = signFile(p.rec), w = p.width, h = w * p.rec.h / p.rec.w, side = rotate === 90 || rotate === 270;
+    const rw = side ? h : w, rh = side ? w : h;
+    const t = { id: uid(), eid: e.id, fileId, rot: rotate, rect: { x: x - rw / 2, y: y - rh / 2, w: rw, h: rh } };
     commit(ed => ed.addImages.push(t));
     setMode('edit'); select({ kind: 'addImage', key: t.id, eid: e.id });
   } else {
-    const rotate = ((basePage(e).rotate + (e.rot || 0)) % 360 + 360) % 360;
     const t = { id: uid(), eid: e.id, x, y: y - 4, text: p.text, family: 'Helvetica', bold: false, italic: false, size: 11, color: [0, 0, 0], angle: rotate * Math.PI / 180 };
     commit(ed => ed.addText.push(t));
     setMode('edit'); S.sel = { kind: 'addText', key: t.id, eid: e.id }; renderInspector();

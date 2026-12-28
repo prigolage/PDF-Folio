@@ -1594,7 +1594,12 @@
     }
     for (const ai of (pe.addImages || [])) {
       const emb = await embedImg(ai.file);
-      page.drawImage(emb, { x: ai.rect.x, y: ai.rect.y, width: ai.rect.w, height: ai.rect.h });
+      const r = ((ai.rot || 0) % 360 + 360) % 360, R = ai.rect;
+      // turned with the page so it reads upright: rotate about its own corner, then fill the same box
+      if (r === 90) page.drawImage(emb, { x: R.x + R.w, y: R.y, width: R.h, height: R.w, rotate: L.degrees(90) });
+      else if (r === 180) page.drawImage(emb, { x: R.x + R.w, y: R.y + R.h, width: R.w, height: R.h, rotate: L.degrees(180) });
+      else if (r === 270) page.drawImage(emb, { x: R.x, y: R.y + R.h, width: R.h, height: R.w, rotate: L.degrees(270) });
+      else page.drawImage(emb, { x: R.x, y: R.y, width: R.w, height: R.h });
     }
     if (extra) page.node.addContentStream(doc.context.register(doc.context.flateStream(extra)));
   }
