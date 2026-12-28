@@ -488,7 +488,7 @@
     small: { label: 'Smallest', images: { ppi: 100, quality: 0.65 } }
   };
 
-  const api = { compress, imageUses, unpredictPng, jpegComponents, PRESETS };
+  const api = { compress, dedupe, imageUses, unpredictPng, jpegComponents, PRESETS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PDFCompress = api;
 })(typeof self !== 'undefined' ? self : this);

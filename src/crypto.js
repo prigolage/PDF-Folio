@@ -462,7 +462,12 @@
       if (obj instanceof L.PDFArray) { for (let i = 0; i < obj.size(); i++) { const v = obj.get(i), nv = encStr(v, depth + 1); if (nv !== v) obj.set(i, nv); } return obj; }
       return obj;
     };
+    // With object streams (opts.objectStreams !== false), plain objects are packed into compressed
+    // object streams that are encrypted as a whole, so strings inside them are left as they are.
+    const packed = opts.objectStreams !== false && !!L.PDFObjectStream;
+    const goesInObjStm = (ref, obj) => packed && !(obj instanceof L.PDFStream) && !(L.PDFInvalidObject && obj instanceof L.PDFInvalidObject) && ref.generationNumber === 0;
     for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+      if (goesInObjStm(ref, obj)) continue;
       if (obj instanceof L.PDFRawStream) {
         encStr(obj.dict, 0);
         obj.contents = aesEncryptData(fileKey, obj.contents);
@@ -484,7 +489,19 @@
     ctx.trailerInfo.Encrypt = ctx.register(enc);
     const id = L.PDFHexString.of(hexOf(randomBytes(16)));
     ctx.trailerInfo.ID = ctx.obj([id, id]);
-    return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+    if (!packed) return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+    // encrypt the object streams pdf-lib writes for this document (same bytes every time they are asked for)
+    const OS = L.PDFObjectStream.prototype, origGet = OS.getContents, origSize = OS.getContentsSize;
+    const done = new WeakMap();
+    const enc_ = function (self) {
+      if (self.dict.context !== ctx) return null;
+      if (!done.has(self)) done.set(self, aesEncryptData(fileKey, origGet.call(self)));
+      return done.get(self);
+    };
+    OS.getContents = function () { return enc_(this) || origGet.call(this); };
+    OS.getContentsSize = function () { const e = enc_(this); return e ? e.length : origSize.call(this); };
+    try { return await doc.save({ useObjectStreams: true, updateFieldAppearances: false }); }
+    finally { OS.getContents = origGet; OS.getContentsSize = origSize; }
   }
 
   const api = { decryptPdf, encryptPdf, permissionsValue, md5, rc4, aesCbcDecrypt, aesCbcEncryptNoPad, sha256js, sha512js };

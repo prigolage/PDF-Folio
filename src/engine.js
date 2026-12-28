@@ -1717,6 +1717,177 @@
   }
 
   /* ---------- removing unreachable objects ---------- */
+
+  /*
+   * Copy pages from one document into another. Unlike copying pages one at a time, everything the
+   * pages share (fonts, logos, background art) is copied once, and links, comments and form widgets
+   * that point at a page point at its copy. References to pages that are not copied are dropped
+   * instead of pulling hidden copies of those pages into the file.
+   *   indices may repeat a page: the repeat shares the first copy's content and resources.
+   * Returns PDFPage objects (not yet in the page tree), one per entry of indices.
+   */
+  function importPages(L, dst, src, indices) {
+    const dctx = dst.context, sctx = src.context, N = (k) => L.PDFName.of(k);
+    const srcPages = src.getPages();
+    const map = new Map(), drop = new Set();
+    // the source's catalog, page tree and every page that isn't copied
+    const cat = sctx.trailerInfo.Root; if (cat) drop.add(cat.toString());
+    const walkTree = (ref, depth) => {
+      if (!(ref instanceof L.PDFRef) || depth > 64 || drop.has(ref.toString())) return;
+      const node = sctx.lookup(ref);
+      if (!(node instanceof L.PDFDict)) return;
+      if (nameStr(node.get(N('Type'))) === 'Pages') {
+        drop.add(ref.toString());
+        const kids = node.lookup(N('Kids'));
+        if (kids instanceof L.PDFArray) kids.asArray().forEach(k => walkTree(k, depth + 1));
+      }
+    };
+    const root = sctx.lookup(cat);
+    if (root instanceof L.PDFDict) walkTree(root.get(N('Pages')), 0);
+    const wanted = new Set(indices);
+    srcPages.forEach((p, i) => { if (!wanted.has(i)) drop.add(p.ref.toString()); });
+    // reserve a reference for each copied page first, so references to it resolve to the copy
+    const firstRef = new Map();
+    for (const i of indices) if (!firstRef.has(i)) { const r = dctx.nextRef(); firstRef.set(i, r); map.set(srcPages[i].ref.toString(), r); }
+    const copy = (o) => {
+      if (o instanceof L.PDFRef) {
+        const k = o.toString();
+        if (map.has(k)) return map.get(k);
+        if (drop.has(k)) return L.PDFNull;
+        const v = sctx.lookup(o);
+        const r = dctx.nextRef(); map.set(k, r);
+        dctx.assign(r, v === undefined ? L.PDFNull : copy(v));
+        return r;
+      }
+      if (o instanceof L.PDFDict) {
+        const d = L.PDFDict.withContext(dctx);
+        for (const [k, v] of o.entries()) { const c = copy(v); if (c !== L.PDFNull) d.set(k, c); }
+        return d;
+      }
+      if (o instanceof L.PDFArray) {
+        const a = L.PDFArray.withContext(dctx);
+        for (let i = 0; i < o.size(); i++) a.push(copy(o.get(i)));
+        return a;
+      }
+      if (o instanceof L.PDFRawStream) return L.PDFRawStream.of(copy(o.dict), o.contents);
+      if (o instanceof L.PDFStream) return L.PDFRawStream.of(copy(o.dict), o.getContents());
+      return o; // names, numbers, strings, booleans and null are immutable
+    };
+    const made = new Map();
+    const result = indices.map((i) => {
+      if (made.has(i)) return clonePage(L, dst, made.get(i));
+      const node = srcPages[i].node, m = new Map();
+      for (const [k, v] of node.entries()) {
+        const ks = k.asString ? k.asString() : k.toString();
+        if (ks === '/Parent' || ks === '/B') continue;
+        const c = copy(v); if (c !== L.PDFNull) m.set(k, c);
+      }
+      for (const key of ['Resources', 'MediaBox', 'CropBox', 'Rotate']) {
+        const nm = N(key);
+        if (!m.has(nm)) { const v = node.getInheritableAttribute(nm); if (v !== undefined) m.set(nm, copy(v)); }
+      }
+      const leaf = L.PDFPageLeaf.fromMapWithContext(m, dctx);
+      dctx.assign(firstRef.get(i), leaf);
+      const page = L.PDFPage.of(leaf, firstRef.get(i), dst);
+      made.set(i, page);
+      return page;
+    });
+    mergeFields(L, dst, src, Array.from(made.values()), copy);
+    return result;
+  }
+  // Fillable fields on imported pages join the destination's form (renamed if the name is taken).
+  function mergeFields(L, dst, src, pages, copy) {
+    const ctx = dst.context, N = (k) => L.PDFName.of(k);
+    const roots = [], seen = new Set();
+    for (const p of pages) {
+      const annots = p.node.lookup(N('Annots'));
+      if (!(annots instanceof L.PDFArray)) continue;
+      for (const x of annots.asArray()) {
+        if (!(x instanceof L.PDFRef)) continue;
+        let ref = x, d = ctx.lookup(x), guard = 0;
+        if (!(d instanceof L.PDFDict) || nameStr(d.get(N('Subtype'))) !== 'Widget') continue;
+        while (d.get(N('Parent')) instanceof L.PDFRef && guard++ < 32) { ref = d.get(N('Parent')); d = ctx.lookup(ref); if (!(d instanceof L.PDFDict)) break; }
+        if (!(d instanceof L.PDFDict) || seen.has(ref.toString())) continue;
+        seen.add(ref.toString()); roots.push([ref, d]);
+      }
+    }
+    if (!roots.length) return;
+    const cat = dst.catalog;
+    let form = cat.lookup(N('AcroForm'));
+    if (!(form instanceof L.PDFDict)) { form = ctx.obj({ Fields: [] }); cat.set(N('AcroForm'), ctx.register(form)); }
+    let fields = form.lookup(N('Fields'));
+    if (!(fields instanceof L.PDFArray)) { fields = ctx.obj([]); form.set(N('Fields'), fields); }
+    const sform = src.catalog.lookup(N('AcroForm'));
+    if (sform instanceof L.PDFDict) {
+      for (const k of ['DA', 'DR', 'Q']) if (!form.get(N(k)) && sform.get(N(k))) form.set(N(k), copy(sform.get(N(k))));
+      if (sform.get(N('NeedAppearances'))) form.set(N('NeedAppearances'), sform.get(N('NeedAppearances')));
+    }
+    const text = (o) => (o && o.decodeText) ? o.decodeText() : '';
+    const taken = new Set(fields.asArray().map(r => text((ctx.lookup(r) || {}).get ? ctx.lookup(r).get(N('T')) : null)));
+    for (const [ref, d] of roots) {
+      let nm = text(d.get(N('T')));
+      if (nm && taken.has(nm)) { let k = 2; while (taken.has(nm + '_' + k)) k++; nm = nm + '_' + k; d.set(N('T'), L.PDFHexString.fromText(nm)); }
+      if (nm) taken.add(nm);
+      fields.push(ref);
+    }
+  }
+  // A second copy of a page in the same document: shares content and resources, with its own annotations.
+  function clonePage(L, doc, page) {
+    const ctx = doc.context, N = (k) => L.PDFName.of(k);
+    const leaf = page.node.clone(ctx);
+    leaf.delete(N('Parent'));
+    // its own list of content streams (the streams themselves are shared): adding content to one copy must not touch the other
+    const cont = page.node.lookup(N('Contents'));
+    if (cont instanceof L.PDFArray) { const a = L.PDFArray.withContext(ctx); cont.asArray().forEach(x => a.push(x)); leaf.set(N('Contents'), a); }
+    const ref = ctx.nextRef();
+    const annots = page.node.lookup(N('Annots'));
+    if (annots instanceof L.PDFArray) {
+      const a = L.PDFArray.withContext(ctx);
+      for (const x of annots.asArray()) {
+        const ad = ctx.lookup(x);
+        if (!(ad instanceof L.PDFDict)) continue;
+        const c = ad.clone(ctx);
+        if (c.has(N('P'))) c.set(N('P'), ref);
+        a.push(ctx.register(c));
+      }
+      leaf.set(N('Annots'), a);
+    }
+    ctx.assign(ref, leaf);
+    return L.PDFPage.of(leaf, ref, doc);
+  }
+  function nameStr(o) { return o && o.asString ? o.asString().replace(/^\//, '') : null; }
+
+  // Links whose target page is no longer in the file (deleted or not combined) would do nothing: remove them.
+  function pruneDeadLinks(L, doc) {
+    const ctx = doc.context, N = (k) => L.PDFName.of(k);
+    const live = new Set(doc.getPages().map(p => p.ref.toString()));
+    let removed = 0;
+    const deadDest = (d) => {
+      const arr = d instanceof L.PDFRef ? ctx.lookup(d) : d;
+      if (!(arr instanceof L.PDFArray) || !arr.size()) return false;
+      const t = arr.get(0);
+      if (t instanceof L.PDFNumber) return false; // page number (remote files)
+      return !(t instanceof L.PDFRef) || !live.has(t.toString());
+    };
+    for (const p of doc.getPages()) {
+      const annots = p.node.lookup(N('Annots'));
+      if (!(annots instanceof L.PDFArray)) continue;
+      const keep = L.PDFArray.withContext(ctx);
+      for (const x of annots.asArray()) {
+        const a = ctx.lookup(x);
+        let dead = false;
+        if (a instanceof L.PDFDict && nameStr(a.get(N('Subtype'))) === 'Link') {
+          if (a.get(N('Dest'))) dead = deadDest(a.get(N('Dest')));
+          const act = a.lookup(N('A'));
+          if (act instanceof L.PDFDict && nameStr(act.get(N('S'))) === 'GoTo' && act.get(N('D'))) dead = deadDest(act.get(N('D')));
+        }
+        if (dead) removed++; else keep.push(x);
+      }
+      if (keep.size() !== annots.size()) { if (keep.size()) p.node.set(N('Annots'), keep); else p.node.delete(N('Annots')); }
+    }
+    return removed;
+  }
+
   function collectGarbage(L, doc) {
     const ctx = doc.context, seen = new Set();
     const stack = [];
@@ -1759,12 +1930,21 @@
     const orig = primary != null ? doc.getPages() : [];
     const used = new Set();
     const pages = [];
-    // pass 1: gather pages (copies before any rotation is changed)
+    // pass 1: gather pages (copies before any rotation is changed). Pages of each other file are
+    // imported together so what they share is stored once; repeats of a page share its content.
+    const want = {};
+    order.forEach((e) => { if (!e.blank && e.sid !== primary) (want[e.sid] = want[e.sid] || []).push(e.idx); });
+    const imported = {};
+    for (const sid in want) { const got = importPages(L, doc, docs[sid], want[sid]); imported[sid] = want[sid].map((idx, k) => [idx, got[k]]); }
     for (const e of order) {
       if (e.blank) { pages.push(doc.addPage([e.blank.w, e.blank.h])); continue; }
-      if (e.sid === primary && !used.has(e.idx) && orig[e.idx]) { used.add(e.idx); pages.push(orig[e.idx]); continue; }
-      const [cp] = await doc.copyPages(docs[e.sid], [e.idx]);
-      pages.push(cp);
+      if (e.sid === primary) {
+        if (!used.has(e.idx) && orig[e.idx]) { used.add(e.idx); pages.push(orig[e.idx]); }
+        else pages.push(clonePage(L, doc, orig[e.idx]));
+        continue;
+      }
+      const list = imported[e.sid], k = list.findIndex(x => x[0] === e.idx);
+      pages.push(list[k][1]); list.splice(k, 1);
     }
     // pass 2: rotation
     order.forEach((e, i) => { if (e.rot) pages[i].setRotation(L.degrees(((pages[i].getRotation().angle + e.rot) % 360 + 360) % 360)); });
@@ -1787,8 +1967,12 @@
       ctx.report.watermarked = on.size;
     }
     ctx.uni.finish();
+    ctx.report.deadLinks = pruneDeadLinks(L, doc);
+    // the same picture or font coming from two combined files is stored once
+    if (opts.dedupe) { try { opts.dedupe(L, doc, ctx.report); } catch (e) { /* keep the file as it is */ } }
     if (opts.gc !== false) ctx.report.garbage = collectGarbage(L, doc);
-    const bytes = await doc.save({ useObjectStreams: false });
+    // compressed object streams: much smaller for tagged, linked or long documents (PDF 1.5+)
+    const bytes = await doc.save({ useObjectStreams: opts.objectStreams !== false, updateFieldAppearances: false });
     ctx.report.missingChars = Array.from(ctx.report.missingChars);
     return { bytes, report: ctx.report };
   }
@@ -1804,7 +1988,7 @@
     const pages = [];
     for (const e of input.order) {
       if (e.blank) { pages.push(out.addPage([e.blank.w, e.blank.h])); continue; }
-      const [cp] = await out.copyPages(input.docs[e.sid], [e.idx]);
+      const [cp] = importPages(L, out, input.docs[e.sid], [e.idx]);
       out.addPage(cp); pages.push(cp);
     }
     input.order.forEach((e, i) => { if (e.rot) pages[i].setRotation(L.degrees(((pages[i].getRotation().angle + e.rot) % 360 + 360) % 360)); });
@@ -1812,6 +1996,7 @@
     const edits = input.edits || [];
     for (let i = 0; i < pages.length; i++) if (hasEdits(edits[i])) await applyPageEdits(L, out, pages[i], i, edits[i], ctx);
     ctx.uni.finish();
+    pruneDeadLinks(L, out);
     const bytes = await out.save({ useObjectStreams: false, addDefaultPage: false });
     ctx.report.missingChars = Array.from(ctx.report.missingChars);
     return { bytes, report: ctx.report };
@@ -1819,7 +2004,7 @@
 
   const api = {
     buildPreview, watermarkPlacements, pageSet,
-    tokenize, parseOps, analyzePage, makeFontCache, buildBlocks, planBlockEdit, groupGraphics, graphicSig, glyphsInBox, boxText, planTextEdit, rewriteContent, exportPdf, buildDocument, collectGarbage, measureStd,
+    tokenize, parseOps, analyzePage, makeFontCache, buildBlocks, planBlockEdit, groupGraphics, graphicSig, glyphsInBox, boxText, planTextEdit, rewriteContent, exportPdf, buildDocument, collectGarbage, importPages, measureStd,
     standardFontFor, familyOf, styleOf, styleFromRun, unsupportedChars, stdName,
     bytesToLatin1, latin1ToBytes, mul, apply, inv, bboxOf
   };

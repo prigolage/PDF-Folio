@@ -650,7 +650,7 @@ async function build(entries, gc, opts = {}) {
     sources, primary: primary || null,
     order: entries.map(e => ({ sid: e.sid, idx: e.idx, rot: e.rot || 0, blank: e.blank })),
     edits: entries.map(e => pageEditsFor(e.id))
-  }, { gc, loadFont, watermark: opts.noWatermark || !S.edits.watermark ? null : wmFor(entries) });
+  }, { gc, loadFont, dedupe: gc && Z ? Z.dedupe : null, watermark: opts.noWatermark || !S.edits.watermark ? null : wmFor(entries) });
 }
 // the watermark's page choice refers to the whole document; map it onto the pages being built
 function wmFor(entries) {
