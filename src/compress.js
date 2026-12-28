@@ -136,7 +136,8 @@
       let src = '';
       try {
         const c = p.node.get(N('Contents'));
-        const parts = !c ? [] : (c instanceof L.PDFArray ? c.asArray() : [c]);
+        const cv = c instanceof L.PDFRef ? ctx.lookup(c) : c;
+        const parts = !c ? [] : (cv instanceof L.PDFArray ? cv.asArray() : [c]);
         src = parts.map(r => { const o = ctx.lookup(r); return o instanceof L.PDFRawStream ? bytesOf(o) || '' : ''; }).join('\n');
       } catch (e) { src = ''; }
       run(src, p.node.Resources(), [1, 0, 0, 1, 0, 0], 0, []);

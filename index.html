@@ -1855,10 +1855,13 @@ body.no-doc .edge-tab { display: none; }
   }
 
   /* ---------- page access ---------- */
+  // the page's content streams. /Contents may be one stream, an array, or a reference to an array
+  // (all valid); reading the last as a single stream would see an empty page.
   function contentRefs(L, page) {
     const c = page.node.get(L.PDFName.of('Contents'));
     if (!c) return [];
-    if (c instanceof L.PDFArray) return c.asArray();
+    const v = c instanceof L.PDFRef ? page.node.context.lookup(c) : c;
+    if (v instanceof L.PDFArray) return v.asArray();
     return [c];
   }
   function streamBytes(L, doc, refOrObj) {
@@ -4932,7 +4935,8 @@ body.no-doc .edge-tab { display: none; }
       let src = '';
       try {
         const c = p.node.get(N('Contents'));
-        const parts = !c ? [] : (c instanceof L.PDFArray ? c.asArray() : [c]);
+        const cv = c instanceof L.PDFRef ? ctx.lookup(c) : c;
+        const parts = !c ? [] : (cv instanceof L.PDFArray ? cv.asArray() : [c]);
         src = parts.map(r => { const o = ctx.lookup(r); return o instanceof L.PDFRawStream ? bytesOf(o) || '' : ''; }).join('\n');
       } catch (e) { src = ''; }
       run(src, p.node.Resources(), [1, 0, 0, 1, 0, 0], 0, []);
@@ -7021,7 +7025,7 @@ async function loadSignFonts() {
     const l = document.createElement('link'); l.rel = 'stylesheet';
     l.href = 'https://fonts.googleapis.com/css2?family=Great+Vibes&family=Dancing+Script:wght@600&family=Caveat:wght@600&display=swap';
     document.head.append(l);
-    try { const ff = new FontFace('Folio Chorus', 'url(fonts/sig-chorus.otf)'); document.fonts.add(ff); } catch (e) { /* the stylesheet's @font-face covers it */ }
+    try { const ff = new FontFace('Folio Chorus', 'url(fonts/sig-chorus.otf)'); document.fonts.add(ff); ff.load().catch(() => {}); } catch (e) { /* the stylesheet's @font-face covers it */ }
   }
   const ok = [];
   await Promise.all(SIG_FONTS.map(async (f) => {
@@ -7032,8 +7036,8 @@ async function loadSignFonts() {
     if (loaded) ok.push(f);
   }));
   SIGN.fonts = SIG_FONTS.filter(f => ok.includes(f));
-  if (!SIGN.fonts.length) SIGN.fonts = [SIG_FONTS[0]];
-  return SIGN.fonts;
+  if (!SIGN.fonts.length) SIGN.fonts = null; // try again next time rather than drawing in a plain font
+  return SIGN.fonts || [];
 }
 // crop to the ink, with a little room around it
 function trimCanvas(c) {
@@ -7239,6 +7243,7 @@ function createSignature(kind) {
     const fonts = await loadSignFonts();
     if (st.font >= fonts.length) st.font = 0;
     styles.replaceChildren();
+    if (!fonts.length) { styles.append(el('p', 'hint', 'The handwriting styles could not load here. Use Draw or Image instead.')); return; }
     fonts.forEach((f, i) => {
       const b = el('button', 'sig-style', name.value.trim() || (isIni ? 'AB' : 'Your name')); b.type = 'button';
       b.style.fontFamily = f.css + ', cursive'; b.style.fontWeight = f.weight || 400; b.style.color = st.ink;
@@ -7279,7 +7284,11 @@ function createSignature(kind) {
     let c = null;
     if (st.tab === 'type') {
       const t = name.value.trim(); if (!t) { err.textContent = isIni ? 'Type your initials.' : 'Type your name.'; err.hidden = false; name.focus(); return; }
-      const fonts = await loadSignFonts(); c = typedSignature(t, fonts[st.font] || fonts[0], st.ink);
+      const fonts = await loadSignFonts();
+      if (!fonts.length) { err.textContent = 'The handwriting styles could not load here. Use Draw or Image instead.'; err.hidden = false; return; }
+      const f = fonts[st.font] || fonts[0];
+      await document.fonts.load((f.weight || 400) + ' 150px ' + f.css, t).catch(() => {});
+      c = typedSignature(t, f, st.ink);
       if (!isIni) S.signs.name = t;
     } else if (st.tab === 'draw') {
       if (!st.strokes.length) { err.textContent = 'Draw your ' + (isIni ? 'initials' : 'signature') + ' first.'; err.hidden = false; return; }

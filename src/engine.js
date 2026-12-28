@@ -359,10 +359,13 @@
   }
 
   /* ---------- page access ---------- */
+  // the page's content streams. /Contents may be one stream, an array, or a reference to an array
+  // (all valid); reading the last as a single stream would see an empty page.
   function contentRefs(L, page) {
     const c = page.node.get(L.PDFName.of('Contents'));
     if (!c) return [];
-    if (c instanceof L.PDFArray) return c.asArray();
+    const v = c instanceof L.PDFRef ? page.node.context.lookup(c) : c;
+    if (v instanceof L.PDFArray) return v.asArray();
     return [c];
   }
   function streamBytes(L, doc, refOrObj) {
